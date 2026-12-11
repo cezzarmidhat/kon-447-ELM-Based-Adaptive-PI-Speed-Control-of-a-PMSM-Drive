@@ -5,6 +5,7 @@ function L = simulate_closed_loop(sc, P, C, ctrl)
 % ctrl.mode : 'fixed' or 'adaptive'
 % ctrl.M    : ELM model (adaptive mode)
 % ctrl.A    : adaptation settings (adaptive mode)
+% ctrl.G_const : optional constant G for the gain update (adaptive mode)
 % ctrl.d    : optional excitation added to the PI output [A], one value
 %             per speed sample (identification runs)
 %
@@ -57,9 +58,15 @@ for k = 1:Ns
     e(k) = w_ref(k) - w_meas(k);
 
     % gain update from the previous sample
+    % ctrl.G_const (optional): constant sensitivity used in the update
+    % instead of the ELM value; the hold rule still uses the ELM G
     if adaptive && k > 1
+        Gu = G(k-1);
+        if isfield(ctrl, 'G_const') && ~isempty(ctrl.G_const)
+            Gu = ctrl.G_const;
+        end
         [Kp, Ki, upd(k)] = adaptive_gains(Kp, Ki, e(k-1), z_used(k-1), ...
-            G(k-1), e(k), hcode(k-1), ctrl.A);
+            Gu, e(k), hcode(k-1), ctrl.A);
     end
     Kp_log(k) = Kp;
     Ki_log(k) = Ki;

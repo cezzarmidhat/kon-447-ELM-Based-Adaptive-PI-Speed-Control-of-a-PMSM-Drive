@@ -3,10 +3,17 @@ function m = compute_metrics(L)
 % Window: whole run. Units: rpm for speed errors, A for currents.
 %   rmse, iae        tracking error            [rpm], [rpm s]
 %   overshoot        max over the step windows, % of the step size
-%   settle           mean 2 % settling time after the ramps end [s]
+%   settle           mean 2 % settling time after the ramps end [s],
+%                    over the windows that end inside the band
+%   n_win, n_settled number of step windows / of those that end inside
+%                    the 2 % band (a window that ends outside it counts
+%                    as not settled and gives no settling time)
 %   dip, recovery    largest speed deviation after a load change [rpm]
-%                    and time until |e| < 20 rpm for good [s];
+%                    and time until |e| < 20 rpm for good [s] (max over
+%                    the windows that end inside the band);
 %                    window ends at the next load change or ramp
+%   n_load, n_recovered  number of load windows / of those that end
+%                    with |e| <= 20 rpm
 %   effort           integral of applied iq_ref^2       [A^2 s]
 %   clip_time        time the speed PI command is clipped [s]
 %   iq_over_time     time |iq| > iq_lim at the plant rate [s]
@@ -23,6 +30,7 @@ m.iae  = sum(abs(err)) * Ts;
 
 % step windows: overshoot and settling
 os = NaN;  st = NaN;
+m.n_win = 0;  m.n_settled = 0;
 if ~isempty(L.steps)
     os = 0;  st_all = [];
     for i = 1:size(L.steps, 1)
@@ -35,15 +43,24 @@ if ~isempty(L.steps)
         os = max(os, 100 * max(0, max(s*(y - r1))) / abs(r1 - r0));
         out = find(abs(y - r1) > 0.02*abs(r1 - r0), 1, 'last');
         if isempty(out), out = 0; end
-        st_all(end+1) = out * Ts;                       %#ok<AGROW>
+        if out == numel(y)
+            st_all(end+1) = NaN;                        %#ok<AGROW>  % ends outside the band
+        else
+            st_all(end+1) = out * Ts;                   %#ok<AGROW>
+        end
     end
-    st = mean(st_all);
+    m.n_win = numel(st_all);
+    m.n_settled = sum(~isnan(st_all));
+    if m.n_settled > 0
+        st = mean(st_all, 'omitnan');
+    end
 end
 m.overshoot = os;
 m.settle = st;
 
 % load changes
 m.dip = NaN;  m.recovery = NaN;
+m.n_load = 0;  m.n_recovered = 0;
 if ~isempty(L.loads)
     dips = [];  recs = [];
     for i = 1:numel(L.loads)
@@ -56,10 +73,18 @@ if ~isempty(L.loads)
         dips(end+1) = max(abs(ew));                      %#ok<AGROW>
         last = find(abs(ew) > 20, 1, 'last');
         if isempty(last), last = 0; end
-        recs(end+1) = last * Ts;                         %#ok<AGROW>
+        if last == numel(ew)
+            recs(end+1) = NaN;                           %#ok<AGROW>  % ends outside the band
+        else
+            recs(end+1) = last * Ts;                     %#ok<AGROW>
+        end
     end
     m.dip = max(dips);
-    m.recovery = max(recs);
+    m.n_load = numel(recs);
+    m.n_recovered = sum(~isnan(recs));
+    if m.n_recovered > 0
+        m.recovery = max(recs, [], 'omitnan');
+    end
 end
 
 m.effort = sum(L.iq_ref.^2) * Ts;

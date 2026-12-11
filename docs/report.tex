@@ -363,9 +363,12 @@ is about ten times more accurate. This is expected: with ideal sensors, constant
 load, the sampled speed dynamics are almost linear, and the ELM has to approximate a linear map
 with $\tanh$ units. The ELM is kept because it gives the sensitivity $G(k)$ through a closed-form
 derivative and could represent nonlinear effects if they were present; for this plant, it is not
-the more accurate predictor. With the unmeasured 3~N\,m load step, the one-step error rises to
-0.42~rad/s and the free-run prediction drifts by thousands of rad/s, for both models, because the
-load torque is not in the regressor and its effect is integrated in free-run.
+the more accurate predictor. Test run 303 has an unmeasured 3~N\,m load from 2 to 4~s. Its ELM
+one-step RMSE is 0.42~rad/s over the whole 6~s run; inside the load interval it is 0.72~rad/s,
+close to $T_L T_{s,speed}/J=0.74$~rad/s, and outside it 0.0005~rad/s. The load torque is not in the
+regressor, so in free-run its effect accumulates: the ELM free-run error is 2709~rad/s at
+$t=4$~s and keeps growing after the load is removed, to 6390~rad/s at 6~s. The linear ARX
+free-run error is 1391~rad/s at 4~s and 1230~rad/s at the end of the run.
 
 \begin{figure}[H]
 \centering
@@ -399,9 +402,9 @@ model/ & \texttt{params\_pmsm} (parameters, limits, timing), \texttt{pmsm\_dq} (
 control/ & \texttt{controller\_params} (gains), \texttt{current\_pi}, \texttt{speed\_pi}, \texttt{adaptive\_gains}\\
 sim/ & \texttt{simulate\_closed\_loop} (shared by both controllers), \texttt{scenarios}, \texttt{gen\_excitation}\\
 elm/ & \texttt{build\_regressors}, \texttt{normalize\_fit/apply}, \texttt{elm\_train}, \texttt{elm\_predict}, \texttt{elm\_jacobian}, \texttt{oselm\_update} (not used)\\
-eval/ & \texttt{eval\_prediction}, \texttt{compute\_metrics}\\
+eval/ & \texttt{eval\_prediction}, \texttt{compute\_metrics}, \texttt{test\_compute\_metrics} (three synthetic window cases), \texttt{write\_report\_tables}\\
 viz/ & \texttt{plot\_results} (all figures), \texttt{animate\_pmsm}\\
-root & \texttt{main\_step1}\dots\texttt{main\_step5}, \texttt{run\_all}, \texttt{make\_figures}, \texttt{project\_paths}\\
+root & \texttt{main\_step1}\dots\texttt{main\_step5}, \texttt{main\_step4b\_g0} (supplementary), \texttt{run\_all}, \texttt{make\_figures}, \texttt{project\_paths}\\
 \end{tabular}
 
 \subsection{Simulation Loop and Flowchart}
@@ -485,7 +488,8 @@ produces any figure.
 From the project root in MATLAB: \texttt{run\_all} (about 8 minutes, most of it the animation).
 The steps can also be run one by one: \texttt{main\_step1\_baseline}, \texttt{main\_step2\_data},
 \texttt{main\_step3\_train\_elm}, \texttt{main\_step4\_scenarios}, \texttt{main\_step5\_animate}.
-Each step reads the previous step's MAT file. \texttt{make\_figures} rebuilds all PNG figures from
+Each step reads the previous step's MAT file. \texttt{main\_step4b\_g0} (supplementary, after
+step 4) runs the constant-$G_0$ comparison. \texttt{make\_figures} rebuilds all PNG figures from
 the saved MAT files. The README lists every output file and the script that produces it.
 
 % ---------------------------------------------------------------- 5
@@ -527,7 +531,9 @@ Computed in \texttt{eval/compute\_metrics.m} over the whole run:
 RMSE [rpm] and IAE $=\int|e|\,dt$ [rpm\,s] of $\omega_{ref}-\omega_{true}$; overshoot [\%] of the
 step size after the end of each ramp; 2\,\% settling time after each ramp; the largest speed
 deviation after a load change (``dip'') and the time until $|e|<20$~rpm for good, in a window that
-ends at the next load change or ramp; control effort $\int i_{q,ref}^2\,dt$ [A$^2$s]; the time
+ends at the next load change or ramp. A window whose last sample is outside the band counts as not
+settled (not recovered) and gives no time; the number of settled (recovered) windows is reported
+with the times; control effort $\int i_{q,ref}^2\,dt$ [A$^2$s]; the time
 during which the speed PI command is clipped; the time with $|i_q|>i_{q,max}$ and with
 $|i_q|>i_{q,rated}$, checked at the 100~$\mu$s plant rate; and the time the voltage vector is
 limited. The current limit is on the q axis only, since $i_{d,ref}=0$.
@@ -574,7 +580,8 @@ Tables~\ref{tab:perf}--\ref{tab:cons} and Figure~\ref{fig:summary} compare the t
 
 \begin{table}[H]
 \centering
-\caption{Settling and load recovery times.}
+\caption{Settling and load recovery times. Times are averaged (settling) or maximised (recovery)
+over the windows that end inside the band; the counts give those windows out of all windows.}
 \label{tab:timing}
 \small
 \input{\metrics/table_timing.tex}
@@ -613,9 +620,12 @@ adaptive controller reduces the speed dip; the current responses are almost the 
 \end{figure}
 
 \textbf{Inertia change (S3, S4).} With $3J_n$ the fixed PI's crossover falls to about 50~rad/s and
-its overshoot rises (Figure~\ref{fig:s3}). The adaptive PI lowers the overshoot and the dips, but
-after the last ramp (2.2--2.4~s) its error decays more slowly, because $K_i$ had been reduced. Its
-IAE in S3 is only 5\,\% lower than with the fixed PI. With $0.5J_n$ (S4) both controllers stay well
+its overshoot rises (Figure~\ref{fig:s3}). The adaptive PI lowers the overshoot and the dips.
+After the last ramp (2.2--2.4~s) it needs 0.079~s to settle within 2\,\%, against 0.065~s for the
+fixed PI. At the end of that ramp ($t=2.4$~s) its $K_p$ is 1.96 and its $K_i$ 0.50 times the
+nominal value ($K_i$ at its lower bound); by the end of the run they are 2.85 and 0.98. This run
+does not show which gain causes the slower settling. Its IAE in S3 is only 5\,\% lower than with
+the fixed PI. With $0.5J_n$ (S4) both controllers stay well
 damped; the adaptive one has a smaller error.
 
 \begin{figure}[H]
@@ -654,6 +664,32 @@ acceptable, but this simulation does not show an advantage over a well-tuned fix
 \label{tab:2x}
 \small
 \input{\metrics/table_2x.tex}
+\end{table}
+
+\textbf{Constant sensitivity in the update (supplementary).} To check what the varying ELM
+sensitivity adds, the adaptive PI was run again with the constant $G_0=0.0126$~(rad/s)/A in the
+gain update instead of $G(k)$ (\texttt{main\_step4b\_g0.m}, \texttt{g0\_comparison.csv}). The
+nominal gains, the frozen rates $\eta_p$ and $\eta_i$, the step limits and bounds, the six test
+scenarios and the noise sequence were the same. The hold rule was also the same: in both runs it
+uses the ELM value $G(k)$ on that run's own trajectory. The experiment therefore evaluates only the
+varying Jacobian factor in the gain update; it does not evaluate the role of the ELM in the hold
+rule or in the choice of the adaptation rate. Re-running the ELM arm reproduced the saved results
+exactly (maximum difference 0 in speed, $i_{q,ref}$, $K_p$ and $K_i$), and in both arms the logged
+hold codes and gain steps matched a recomputation from the logs. Table~\ref{tab:g0} gives the
+results. With $G_0$ the RMSE was lower in five scenarios and higher in S1 (6.80 against
+6.79~rpm); the largest difference was in S6 (7.50 against 7.67~rpm). The IAE was lower with $G_0$
+in four scenarios and higher in S1 and S5. The gains of the two runs differed by at most 4.1\,\%
+($K_p$) and 8.9\,\% ($K_i$) of their nominal values. The held fraction was the same except in S5
+(3.9 against 3.8\,\%). In these six scenarios, the varying $G(k)$ did not give a lower RMSE than
+the constant $G_0$ except in S1, by 0.01~rpm.
+
+\begin{table}[H]
+\centering
+\caption{Adaptive PI with the ELM sensitivity $G(k)$ and with the constant $G_0$ in the gain
+update (supplementary, from \texttt{g0\_comparison.csv}). $\max|\Delta K|$: largest difference
+between the two runs' gains; held: share of samples without update (codes 1--4).}
+\label{tab:g0}
+\resizebox{\textwidth}{!}{\input{\metrics/table_g0.tex}}
 \end{table}
 
 % ---------------------------------------------------------------- 6
@@ -703,10 +739,11 @@ rate the adaptive PI had lower RMSE and IAE than the fixed PI in all six test sc
 (1) The linear ARX predictor was more accurate than the ELM on this plant; the plant is close to
 linear in the identified range. (2) An unmeasured load step makes free-run prediction useless; this
 does not affect $G$ in this model but would matter for any controller that uses the free-run
-prediction. (3) In S3 the gain law reduced $K_i$, and the slower integral action lengthened the
-recovery after the last ramp; the IAE gain in this scenario is small. (4) The law only increases
-$K_p$ when consecutive errors have the same sign, so over a long run the gains drift upwards until
-they meet the bound; there is no forgetting term. (5) A fixed PI with doubled gains was better
+prediction. (3) In S3 the IAE improvement is small (5\,\%), and after the last ramp the adaptive
+PI settles more slowly than the fixed PI (0.079 against 0.065~s); the cause was not isolated.
+(4) The law only increases $K_p$ when consecutive errors have the same sign, so the gains drift
+upwards: at the end of the 3~s test runs $K_p$ was 1.24 to 2.85 times its nominal value, closest
+to the $3\times$ bound in S3. There is no forgetting term. (5) A fixed PI with doubled gains was better
 than the adaptive PI in every scenario, so the main experiment shows the gain law working, not
 an advantage over retuning.
 
