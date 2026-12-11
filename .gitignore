@@ -1,0 +1,25 @@
+# MATLAB autosave / backup files
+*.asv
+*.m~
+*~
+
+# MATLAB compiled / cache files
+*.mex*
+*.p
+slprj/
+*.slxc
+*.autosave
+sccprj/
+codegen/
+
+# Generated data and results (keep the README placeholders)
+data/*
+!data/README.txt
+results/*
+!results/README.txt
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
