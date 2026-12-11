@@ -1,1 +1,0 @@
-data ve results klasörleri
