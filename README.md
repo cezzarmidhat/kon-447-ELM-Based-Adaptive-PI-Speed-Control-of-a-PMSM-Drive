@@ -92,7 +92,6 @@ latexmk -pdf report.tex          # or: pdflatex, bibtex, pdflatex, pdflatex
 | Data and parameters | `data/ident_data.mat`, `model/params_pmsm.m`, `control/controller_params.m`, `results/*.mat` |
 | Animation | `results/animation/` |
 | Metrics | `results/metrics/*.csv` |
-| Review notes and prompt log | `docs/teknik_inceleme.pdf`, `docs/teknik_inceleme_2.pdf`, `docs/ai_prompt_log.md` |
 | Contribution record, AI declaration | report sections 9 and 10. **To be completed by the team.** |
 
 Note: `.gitignore` excludes `data/` and `results/`, so these generated files are not in the git repository. Run `run_all` to recreate them, or add them to the submission archive by hand.
