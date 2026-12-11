@@ -1,0 +1,904 @@
+% KON 447E term project report
+% Compile from the docs/ folder:  latexmk -pdf report.tex
+% Figures and tables are read from ../results (written by the MATLAB scripts).
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{../results/figures/}{../results/animation/}}
+\setlength{\emergencystretch}{3em}
+\newcommand{\TBD}[1]{\textcolor{red}{\textbf{[#1]}}}
+\newcommand{\metrics}{../results/metrics}
+
+\begin{document}
+
+% ---------------------------------------------------------------- cover
+\begin{titlepage}
+\centering
+{\large ISTANBUL TECHNICAL UNIVERSITY\\[2pt]
+Faculty of Electrical and Electronics Engineering\\[2pt]
+Department of Control and Automation Engineering\par}
+\vspace{2.5cm}
+{\LARGE\bfseries ELM-Based Adaptive PI Speed Control of a PMSM Drive:\\[4pt]
+Comparison with a Fixed-Gain PI Controller\par}
+\vspace{1.5cm}
+{\large KON 447E Data Driven Control Systems\\[2pt] Term Project Report\par}
+\vspace{2cm}
+Prepared by\\[6pt]
+\begin{tabular}{ll}
+\toprule
+Name & Student ID\\
+\midrule
+\"Omer Eren Y\"uksel & \TBD{ID}\\
+Kaan Emre Esen & 040210608 \TBD{to be confirmed by the team}\\
+Mithat Can \c{C}amur & \TBD{ID}\\
+\bottomrule
+\end{tabular}
+\vfill
+Instructor: Assoc. Prof. Kemal U\c{c}ak\\[4pt]
+Submission date: 16 December 2026
+\end{titlepage}
+
+\tableofcontents
+\listoffigures
+\listoftables
+\clearpage
+
+% ---------------------------------------------------------------- preface
+\section*{Preface}
+\addcontentsline{toc}{section}{Preface}
+Permanent magnet synchronous motors are used in many applications today, such as electric
+vehicles, industrial drives and home appliances. Speed control of these motors is usually done
+with fixed-gain PI controllers. These controllers work well near the operating point they were
+tuned for, but their performance drops when the load or the mechanical parameters change. We
+wanted to see if a data-driven method, extreme learning machine in particular, could provide a
+successful adaptive control structure for the simulated PMSM based on physical motor parameters.
+
+The project started from a dq model of a commercial 48~V motor and its parameter set
+(Appendices A and B). The fixed-gain cascaded controller was built and tuned first, then
+identification data were generated in closed loop, an ELM was trained and checked on separate
+trajectories, and finally the ELM sensitivity was used to adapt the speed PI gains. The same
+simulation code runs both controllers, so every comparison in Section~\ref{sec:sim} uses the same
+plant, references, disturbances and noise.
+
+% ---------------------------------------------------------------- 1
+\section{Introduction and Problem Definition}
+
+\subsection{Physical System}
+We used the parameters of a PMSM produced by Innotech. The motor model is ``255-CZI48-100'' and
+the link to the officially provided parameters is given in Appendix~C~\cite{innotech255czi}.
+The data table used is reproduced in Table~\ref{tab:datasheet}. It is a 3.4~kW, 48~V, three-phase,
+star-connected motor with a rated speed of 3300~rpm and a rated torque of 9.8~N\,m.
+
+\subsection{Problem Definition and Control Objective}
+The speed of a PMSM is usually controlled with a cascaded structure. An inner loop controls the
+dq-axis currents, and an outer loop controls the rotor speed by producing the q-axis current
+reference. In most drives, the outer loop is a PI controller with fixed gains. These gains are
+usually tuned for one set of motor and load parameters.
+
+In real applications, the mechanical side of the drive does not stay the same. In an electric
+vehicle, the total inertia seen by the motor changes with the number of passengers and the cargo.
+In an industrial machine, different mechanisms can be coupled to the same motor. Load torque can
+also change suddenly. When the inertia increases, the same PI gains give a slower response and a
+larger speed drop under load. When the inertia decreases, the response can become oscillatory.
+Retuning the controller by hand for every condition is not practical.
+
+The problem studied in this project is to keep the speed tracking performance of the PMSM drive
+close to its nominal level when the mechanical parameters and the load change. To do this, an
+extreme learning machine is trained offline on closed-loop data to predict the speed one sample
+ahead. During control the ELM weights are kept fixed; its analytic derivative
+$\partial\omega(k+1)/\partial i_{q,ref}(k)$ is used online to update the two gains of the speed PI.
+Updating the ELM weights online (OS-ELM) is a different mechanism and was not used in the main
+experiment (Section~\ref{sec:oselm}).
+
+The control requirements used for the evaluation are: track ramp-and-hold speed references
+between 0 and 3000~rpm, reject load torque steps up to 6~N\,m, keep $|i_{q,ref}|\le i_{q,max}$
+and $|\mathbf v|\le V_{max}$, and keep the same behaviour when the inertia changes from
+$0.5J_n$ to $3J_n$.
+
+\subsection{Measured Variables, Manipulated Inputs and Operating Range}
+Field oriented control of a PMSM normally needs the phase currents and the rotor position. The
+motor model is written directly in the dq frame, so the three phase measurements and the Clarke
+and Park transformations are assumed to be done without error and are not simulated. The state
+vector is $x=[i_d,\ i_q,\ \omega_m,\ \theta_m]^T$ and the motor inputs are $[v_d,\ v_q]$. The
+encoder that would normally give the rotor position and speed is assumed to be ideal: the speed
+loop reads $\omega_m$ without delay. In scenario S5 white noise is added to the measured speed
+(Section~\ref{sec:scen}). The variable manipulated by the speed controller is the q-axis current
+reference $i_{q,ref}$.
+
+The MATLAB code for the motor is in the folder \texttt{model}. The parameters are listed in
+Appendix~B~(1) and the equations used to derive some of them are in Appendix~A~(1). The limits
+(DC bus voltage, rated speed, q-axis current) are in the same file and in Appendix~B~(2). The
+operating range is $0\le n\le 3300$~rpm with $i_{d,ref}=0$.
+
+\subsection{Scope}
+The project is carried out fully in simulation; no hardware is used. The inverter is an average
+model with a voltage vector limit, so PWM switching is not modelled. Field weakening, magnetic
+saturation, temperature effects, sensor delay and changes in the electrical parameters are not
+considered. The current loop uses the same fixed PI controller in all cases; only the speed loop
+gains are adapted.
+
+% ---------------------------------------------------------------- 2
+\section{Theoretical Background}
+
+\subsection{PMSM Model in the dq Frame}
+With the amplitude-invariant Park transformation (dq currents equal the phase current peak),
+the model in \texttt{model/pmsm\_dq.m} is~\cite{pillay1989pmsm,krishnan2010pm}
+\begin{align}
+\frac{di_d}{dt} &= \frac{1}{L_d}\left(v_d - R_s i_d + \omega_e L_q i_q\right),\\
+\frac{di_q}{dt} &= \frac{1}{L_q}\left(v_q - R_s i_q - \omega_e L_d i_d - \omega_e\psi_f\right),\\
+T_e &= \tfrac{3}{2}\,p\left(\psi_f i_q + (L_d-L_q)\,i_d i_q\right),\\
+\frac{d\omega_m}{dt} &= \frac{1}{J}\left(T_e - T_L - B\,\omega_m\right),\qquad
+\frac{d\theta_m}{dt} = \omega_m,
+\end{align}
+with $\omega_e = p\,\omega_m$ and $\theta_e = p\,\theta_m$. Symbols: $R_s$ stator resistance,
+$L_d,L_q$ dq inductances, $\psi_f$ magnet flux linkage, $p$ pole pairs, $J$ total inertia,
+$B$ viscous friction, $T_L$ load torque. Since $L_d=L_q$, the torque is $T_e=K_t i_q$ with
+$K_t = 1.5\,p\,\psi_f$. Speeds are in rad/s inside the code and in rpm in the plots.
+
+\subsection{Motor Parameters}
+Table~\ref{tab:params} separates the values read from the data table, the values derived from
+them and the values we estimated. $R_s$, $L_d$, $L_q$ and $B$ are not in the data table; they
+are estimates of typical size for a low-voltage motor of this power and are not manufacturer
+values. The derivations are in Appendix~A.
+
+Two entries of the data table do not agree with the rest. The voltage constant 0.138~Vrms/(rad/s)
+would give, at 3300~rpm, a back-EMF larger than $V_{max}=27.7$~V, so the rated speed could not be
+reached from 48~V; the flux linkage derived from the torque constant (0.01155~Wb) gives 16~V at
+rated speed, which is consistent with the voltage rating. We therefore used the torque constant.
+The data table also gives a peak current of 500~Arms, while peak torque divided by the torque
+constant gives 300~Arms. The model uses the 300~Arms value, i.e.\ $i_{q,max}=300\sqrt2=424.3$~A
+(peak). The rated value $i_{q,rated}=100\sqrt2=141.4$~A is the continuous current; it is not
+enforced as a hard limit in the simulation, but the time above it is reported.
+
+Table~\ref{tab:vcheck} checks the steady-state voltage $v_d=-\omega_e L_q i_q$,
+$v_q=R_s i_q+\omega_e\psi_f$ against $V_{max}$. Peak current is only available up to about
+2000~rpm; at 3000~rpm and above the voltage limit is exceeded at $i_{q,max}$. The test scenarios
+were chosen so that the steady-state operating points stay inside the limit.
+
+\begin{table}[H]
+\centering
+\caption{Steady-state voltage check, $i_d=0$ (from \texttt{voltage\_check.csv}).}
+\label{tab:vcheck}
+\small
+\input{\metrics/table_voltage_check.tex}
+\end{table}
+
+\subsection{Field Oriented Control and Current Loop}
+The current controller (\texttt{control/current\_pi.m}) uses a PI on each axis with
+cross-coupling cancellation and back-EMF feed-forward taken from the model equations:
+\begin{align}
+v_d &= K_{p,c}\,e_d + K_{i,c}\,z_d - \omega_e L_q i_q,\\
+v_q &= K_{p,c}\,e_q + K_{i,c}\,z_q + \omega_e (L_d i_d + \psi_f),
+\end{align}
+with $e_{d,q}=i_{d,q,ref}-i_{d,q}$ and $z_{d,q}(n)=z_{d,q}(n-1)+T_s e_{d,q}(n)$. With the
+feed-forward, each axis sees $1/(Ls+R_s)$. The PI zero is placed on the electrical pole,
+$K_{p,c}=L\,\omega_{cc}$, $K_{i,c}=R_s\,\omega_{cc}$, which gives a first-order closed loop with
+bandwidth $\omega_{cc}=2\pi\cdot 500=3142$~rad/s. The voltage vector is limited as
+\begin{equation}
+\mathbf v \leftarrow \mathbf v\,\min\!\left(1,\ V_{max}/\sqrt{v_d^2+v_q^2}\right),\qquad V_{max}=V_{dc}/\sqrt3 .
+\end{equation}
+Anti-windup: when the vector is limited, both integrators keep their previous values
+(conditional integration).
+
+\subsection{Speed Loop with Fixed-Gain PI (Baseline)}
+The speed PI (\texttt{control/speed\_pi.m}) is in position form. With
+$e(k)=\omega_{ref}(k)-\omega_{meas}(k)$ the integral is updated first and then used:
+\begin{equation}
+z(k)=z(k-1)+T_{s,speed}\,e(k),\qquad
+i_{q,ref}^{raw}(k)=K_p\,e(k)+K_i\,z(k),\qquad
+i_{q,ref}(k)=\mathrm{sat}_{\pm i_{q,max}}\!\big(i_{q,ref}^{raw}(k)\big).
+\end{equation}
+If the raw command is outside the limit and $e(k)$ would push it further, $z(k)=z(k-1)$ is kept
+(clamping). Treating the current loop as fast, the speed plant is $K_t/(Js)$. The gains place
+the crossover at $\omega_c=150$~rad/s and the PI zero at $\omega_c/4$:
+\begin{equation}
+K_p=\frac{J\,\omega_c}{K_t}=8.782~\frac{\text{A}}{\text{rad/s}},\qquad
+K_i=K_p\frac{\omega_c}{4}=329.3~\frac{\text{A}}{\text{rad}} .
+\end{equation}
+The current loop is about 20 times faster than the speed loop. The same values are the starting
+gains of the adaptive controller.
+
+\subsection{Extreme Learning Machine}
+An ELM is a single hidden layer network whose input weights and biases are drawn at random and
+kept fixed; only the output weights are trained, by linear least squares~\cite{huang2006elm}.
+With normalized inputs $\mathbf x_n\in\mathbb R^{4}$,
+\begin{equation}
+\mathbf h=\tanh(W\mathbf x_n+\mathbf b),\qquad \hat y_n=\boldsymbol\beta^T\mathbf h,
+\end{equation}
+$W\in\mathbb R^{n_h\times4}$, $\mathbf b\in\mathbb R^{n_h}$ uniform on $[-1,1]$ (fixed seed 7).
+For training data stacked in $H\in\mathbb R^{N\times n_h}$ and $Y_n$, the output weights are the
+ridge solution~\cite{hoerl1970ridge}
+\begin{equation}
+(H^TH+\lambda I)\,\boldsymbol\beta = H^T Y_n,
+\end{equation}
+solved with MATLAB's backslash operator (no explicit inverse). The hyperparameters are the number
+of hidden neurons $n_h$ and the regularization $\lambda$ (Section~\ref{sec:select}).
+
+\subsection{Online Sequential ELM (OS-ELM)}
+\label{sec:oselm}
+OS-ELM updates $\boldsymbol\beta$ with recursive least squares when new samples arrive~\cite{liang2006oselm}:
+$\mathbf g=P\mathbf h/(1+\mathbf h^TP\mathbf h)$,
+$\boldsymbol\beta\leftarrow\boldsymbol\beta+\mathbf g\,(y_n-\mathbf h^T\boldsymbol\beta)$,
+$P\leftarrow P-\mathbf g\,\mathbf h^TP$. This update is written in \texttt{elm/oselm\_update.m},
+but it is \emph{not} used in the experiments reported here. In the main experiment the ELM is
+trained once and fixed; what adapts online are the PI gains. Keeping the two mechanisms apart
+makes it possible to tell whether a change in performance comes from the gain law. An OS-ELM
+variant would be a separate experiment and was not carried out.
+
+\subsection{ELM-Based Adaptive PI Gain Tuning}
+\textbf{Sensitivity.} The ELM predicts $\Delta\omega(k)=\omega(k+1)-\omega(k)$ from
+$\mathbf x(k)=[\omega(k),\ \omega(k-1),\ i_{q,ref}(k),\ i_{q,ref}(k-1)]$. Since $\omega(k)$ does
+not depend on $i_{q,ref}(k)$, the sensitivity of the next speed to the current command is, in
+physical units,
+\begin{equation}
+G(k)=\frac{\partial\hat\omega(k+1)}{\partial i_{q,ref}(k)}
+=\frac{\sigma_y}{\sigma_u}\,\boldsymbol\beta^T\!\left[(1-\mathbf h\odot\mathbf h)\odot W_{:,3}\right]
+\quad\left[\tfrac{\text{rad/s}}{\text{A}}\right],
+\end{equation}
+where $\sigma_y$ is the standard deviation of $\Delta\omega$ and $\sigma_u$ that of the
+$i_{q,ref}(k)$ input in the training set, and column 3 of $W$ is the current command slot
+(\texttt{elm/elm\_jacobian.m}).
+
+\textbf{Gain law.} With $L=\tfrac12 e(k+1)^2$ and the PI law above,
+$\partial i_{q,ref}/\partial K_p=e(k)$, $\partial i_{q,ref}/\partial K_i=z(k)$ and
+$\partial e(k+1)/\partial i_{q,ref}(k)\approx -G(k)$. A gradient step gives
+\begin{equation}
+K_p(k+1)=K_p(k)+\eta_p\,e(k+1)\,G(k)\,e(k),\qquad
+K_i(k+1)=K_i(k)+\eta_i\,e(k+1)\,G(k)\,z(k).
+\end{equation}
+The update is applied at sample $k+1$, after $\omega_{meas}(k+1)$ is read, and is used for the
+command at $k+1$. This is an instantaneous approximation: it ignores the effect of the gains on
+earlier commands and on the integral state, so it is not a gradient of the closed-loop cost over
+a horizon.
+
+\textbf{Rates and limits.} The rates are written as
+$\eta_p=c\,K_{p0}/(G_0 e_s^2)$ and $\eta_i=c\,K_{i0}/(G_0 e_s z_s)$ with $e_s=10$~rad/s,
+$z_s=0.1$~rad and $G_0$ the median ELM sensitivity over the training speed range. With these
+scales $c$ is the relative gain change per sample when $e(k)=e(k+1)=e_s$. Each step is limited
+to 1\,\% of the nominal gain, and the gains stay in $[0.5,\,3]$ times their nominal values.
+
+\textbf{Hold rule.} The update for sample $k$ is skipped when (1) $i_{q,ref}(k)$ was clipped,
+(2) the voltage vector was limited at any plant step between $k$ and $k+1$, (3) $G(k)$ is not
+finite or outside $[0.25G_0,\,4G_0]$, or (4) the regressor is more than 10\,\% of the training
+span outside the training range. The reason is logged at every sample.
+
+\subsection{Numerical Integration (RK4)}
+The plant is integrated with the classical fourth-order Runge--Kutta method~\cite{butcher2016ode}
+(\texttt{model/rk4\_step.m}) with step $T_s=100~\mu$s. The voltages and the load torque are held
+constant over each step. The electrical time constant is $L/R_s=12$~ms and the fastest closed-loop
+pole is the current loop at 3142~rad/s, i.e.\ $\omega T_s=0.31$, which is well inside the RK4
+stability region.
+
+% ---------------------------------------------------------------- 3
+\section{Data Preparation and Model Development}
+
+\subsection{Data Generation}
+All data are simulated (\texttt{main\_step2\_data.m}); no measurements were taken. Each run uses
+the fixed-gain cascade with a random ramp-and-hold speed reference (levels 200--3200~rpm, ramp rate
+2000--8000~rpm/s, plateau 0.3--0.8~s) and a bounded random-level excitation $d(k)$ added to the
+speed PI output before the current limit (\texttt{sim/gen\_excitation.m}). The excitation level
+is uniform in $[-25,25]$~A and held for 5--40~ms. The recorded input is the \emph{applied},
+limited $i_{q,ref}$, which is the same signal the ELM sees during control. No command clipping or
+voltage limiting occurred in these runs. Load torque is zero in the identification runs: $T_L$ is
+not measured, it enters the speed equation additively and does not change
+$\partial\omega(k+1)/\partial i_{q,ref}(k)$ in this model. A separate test run with a 3~N\,m load
+step (2--4~s) shows what an unmeasured load does to the predictions.
+Figure~\ref{fig:ident} shows one training run.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{fig_ident_data.png}
+\caption{Identification run (training, seed 101): speed and applied current command with the excitation.}
+\label{fig:ident}
+\end{figure}
+
+\subsection{Sampling Time}
+The plant and the current loop run at $T_s=100~\mu$s. The speed loop, the ELM and the gain law run
+at $T_{s,speed}=10\,T_s=1$~ms; $i_{q,ref}$ is held for ten plant steps. At sample $k$ the order is:
+read $\omega_{meas}(k)$; update the gains with $e(k)$ (adaptive case); compute $i_{q,ref}(k)$;
+evaluate $G(k)$ at the applied command; run ten current-loop and RK4 steps.
+
+\subsection{Preprocessing and Normalization}
+Each regressor and the target are scaled to zero mean and unit standard deviation using the
+training runs only (\texttt{elm/normalize\_fit.m}); the same transformation is applied to the
+validation and test runs and inside the controller (\texttt{elm/normalize\_apply.m}).
+
+\subsection{Training, Validation and Test Splits}
+Separate trajectories with different random references and excitations are used:
+four training runs of 8~s (seeds 101--104, 31\,992 samples), two validation runs of 6~s
+(seeds 201--202) and two test runs of 6~s (seeds 301--302), plus the test run with a load step
+(seed 303). Lagged regressors are built inside each run, so no sample uses data from another run.
+The test runs were evaluated once, after the model was selected.
+
+\subsection{Model Structure and Regressors}
+Regressor $\mathbf x(k)=[\omega(k),\ \omega(k-1),\ i_{q,ref}(k),\ i_{q,ref}(k-1)]$, target
+$\Delta\omega(k)=\omega(k+1)-\omega(k)$, all at 1~ms. The speed is the measured speed and the input
+is the applied command; inertia, load torque and the dq currents are not inputs, since the
+controller does not know $J$ or $T_L$. Predicting the increment instead of $\omega(k+1)$ keeps the
+target small and well scaled.
+
+\subsection{Hyperparameter and Model Selection}
+\label{sec:select}
+Grid: $n_h\in\{10,25,50,100,200,400\}$, $\lambda\in\{10^{-6},10^{-4},10^{-2},1\}$, same seed.
+The selection criterion is the free-run RMSE on the validation runs, because free-run errors
+grow when the input gain of the model is wrong, which matters for the Jacobian. The selected model
+is $n_h=200$, $\lambda=10^{-4}$ (Figure~\ref{fig:sel}). With $n_h=400$ the one-step error is lower
+but the free-run error is higher, which we read as over-fitting.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\textwidth]{fig_elm_selection.png}
+\caption{Validation RMSE of the speed for the ELM grid (one-step and free-run).}
+\label{fig:sel}
+\end{figure}
+
+\subsection{One-Step and Free-Run Prediction Results}
+One-step prediction uses the measured speeds in the regressor at every step. Free-run starts from
+the first two measured speeds and afterwards feeds the model's own predictions back; the applied
+current record is the same in both. The results on the test runs are in
+Table~\ref{tab:pred} and Figure~\ref{fig:pred}.
+
+\begin{table}[H]
+\centering
+\caption{Test-set speed prediction RMSE [rad/s] (from \texttt{prediction\_test.csv}).}
+\label{tab:pred}
+\small
+\input{\metrics/table_prediction.tex}
+\end{table}
+
+On the two test runs without load, the ELM free-run RMSE is below 0.09~rad/s (under 1~rpm)
+over 6~s. A linear ARX model with the same regressors, fitted by least squares on the same data,
+is about ten times more accurate. This is expected: with ideal sensors, constant parameters and no
+load, the sampled speed dynamics are almost linear, and the ELM has to approximate a linear map
+with $\tanh$ units. The ELM is kept because it gives the sensitivity $G(k)$ through a closed-form
+derivative and could represent nonlinear effects if they were present; for this plant, it is not
+the more accurate predictor. With the unmeasured 3~N\,m load step, the one-step error rises to
+0.42~rad/s and the free-run prediction drifts by thousands of rad/s, for both models, because the
+load torque is not in the regressor and its effect is integrated in free-run.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{fig_pred_test.png}
+\caption{Test runs: measured, one-step and free-run predicted speed.}
+\label{fig:pred}
+\end{figure}
+
+\textbf{Jacobian check.} At 12 randomly chosen training and validation points the analytic $G$
+matches a central difference on the ELM ($\pm0.5$~A) with a relative error below $10^{-4}$.
+In addition, the plant was simulated over one speed sample from the same state with
+$i_{q,ref}=i_{q0}\pm2$~A at nine operating points (500--2500~rpm, 0--60~A). The plant gives
+$G=0.0126$~(rad/s)/A at all points and the ELM gives 0.0124--0.0128~(rad/s)/A
+(Figure~\ref{fig:jac}). The ideal value without current-loop lag would be
+$K_tT_{s,speed}/J=0.0171$; the difference is the lag of the current loop within the 1~ms
+interval. The sign and the size of $G$ are therefore correct.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\textwidth]{fig_jacobian_check.png}
+\caption{Left: analytic vs numerical ELM derivative. Right: ELM sensitivity vs plant response.}
+\label{fig:jac}
+\end{figure}
+
+% ---------------------------------------------------------------- 4
+\section{Implementation}
+
+\subsection{Code Structure}
+\begin{tabular}{>{\ttfamily}l p{0.7\textwidth}}
+model/ & \texttt{params\_pmsm} (parameters, limits, timing), \texttt{pmsm\_dq} (state derivative), \texttt{rk4\_step}\\
+control/ & \texttt{controller\_params} (gains), \texttt{current\_pi}, \texttt{speed\_pi}, \texttt{adaptive\_gains}\\
+sim/ & \texttt{simulate\_closed\_loop} (shared by both controllers), \texttt{scenarios}, \texttt{gen\_excitation}\\
+elm/ & \texttt{build\_regressors}, \texttt{normalize\_fit/apply}, \texttt{elm\_train}, \texttt{elm\_predict}, \texttt{elm\_jacobian}, \texttt{oselm\_update} (not used)\\
+eval/ & \texttt{eval\_prediction}, \texttt{compute\_metrics}\\
+viz/ & \texttt{plot\_results} (all figures), \texttt{animate\_pmsm}\\
+root & \texttt{main\_step1}\dots\texttt{main\_step5}, \texttt{run\_all}, \texttt{make\_figures}, \texttt{project\_paths}\\
+\end{tabular}
+
+\subsection{Simulation Loop and Flowchart}
+Figure~\ref{fig:foc} shows the signal flow. The loop in \texttt{sim/simulate\_closed\_loop.m} is:
+\begin{verbatim}
+for k = 1..Ns                           (speed sample, 1 ms)
+    w_meas(k) = w(t_k) + noise(k)
+    e(k) = w_ref(k) - w_meas(k)
+    if adaptive and k > 1
+        [Kp, Ki] = adaptive_gains(e(k-1), z(k-1), G(k-1), e(k), hold(k-1))
+    iq_ref(k) = sat(Kp e(k) + Ki z(k))  (+ excitation in data runs)
+    if adaptive: G(k) = elm_jacobian([w(k) w(k-1) iq_ref(k) iq_ref(k-1)]),
+                 hold(k) from clipping / G range / training range
+    for n = 1..10                       (plant step, 100 us)
+        v = current_pi(0, iq_ref(k), id, iq, w)   (vector limit, clamping)
+        x = rk4_step(pmsm_dq, x, v, T_L(t))
+    if adaptive and voltage limited in this interval: hold(k) = 2
+\end{verbatim}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig_foc_block_diagram.png}
+\caption{Cascaded FOC with the ELM-based gain update (drawn in MATLAB).}
+\label{fig:foc}
+\end{figure}
+
+\subsection{Controller Settings}
+\begin{table}[H]
+\centering
+\caption{Controller and adaptation settings.}
+\label{tab:ctrl}
+\begin{tabular}{llll}
+\toprule
+Symbol & Meaning & Value & Unit\\
+\midrule
+$\omega_{cc}$ & current loop bandwidth & 3142 & rad/s\\
+$K_{p,c}$, $K_{i,c}$ & current PI gains & 0.1885, 15.71 & V/A, V/(A\,s)\\
+$\omega_c$ & speed loop crossover & 150 & rad/s\\
+$K_{p0}$, $K_{i0}$ & nominal speed PI gains & 8.782, 329.3 & A/(rad/s), A/rad\\
+$i_{q,max}$ & current command limit & 424.3 & A\\
+$n_h$, $\lambda$ & ELM size, ridge parameter & 200, $10^{-4}$ & --\\
+$G_0$ & median ELM sensitivity & \input{\metrics/G0.tex} & (rad/s)/A\\
+$c$ & selected relative rate & \input{\metrics/c_sel.tex} & --\\
+$\eta_p$, $\eta_i$ & adaptation rates & \input{\metrics/eta.tex} & --\\
+-- & gain bounds; step limit & $[0.5,3]\times$ nominal; 1\,\% per sample & --\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Choice of the adaptation rate.} The rate was chosen on two tuning scenarios that are not
+part of the test set (V1: 0$\to$2500$\to$800~rpm with a 5~N\,m load, nominal $J$; V2: the same with
+$2J_n$). Table~\ref{tab:tune} lists the IAE ratio (adaptive/fixed) for each $c$. The IAE keeps
+falling as $c$ grows, but for $c\ge0.1$ the gains reach the upper bound, which means the result
+then depends on the bound and not on the gradient law. We took the lowest IAE among the rates for
+which the gains stay below 95\,\% of the bound: $c=0.03$. The setting was frozen before the test
+scenarios were run.
+
+\begin{table}[H]
+\centering
+\caption{Adaptation rate selection on the tuning scenarios (from \texttt{adaptation\_tuning.csv}).}
+\label{tab:tune}
+\small
+\input{\metrics/table_tuning.tex}
+\end{table}
+
+\textbf{Zero-rate check.} With $\eta_p=\eta_i=0$ the adaptive code path gives exactly the same
+speed, current and command as the fixed PI in S1 and S5 (maximum difference 0, file
+\texttt{eta0\_check.csv}). Both controllers therefore share the same PI, limits and current loop.
+
+\subsection{Software Dependencies}
+MATLAB R2026a (version 26.1), base MATLAB only. Functions used: backslash (\verb|\|),
+\texttt{tanh}, \texttt{interp1}, \texttt{rand}/\texttt{randn} with \texttt{rng}, tables and
+\texttt{writetable}; plotting with \texttt{plot}, \texttt{tiledlayout}, \texttt{exportgraphics};
+animation with \texttt{hgtransform}, \texttt{getframe}, \texttt{VideoWriter} and
+\texttt{imwrite}/\texttt{rgb2ind}. No toolbox and no Simulink blocks. The PI controllers, ELM,
+normalization, gain law and RK4 are written out in the source files. The report is compiled with
+pdf\LaTeX{} (MiKTeX) and the slides were assembled with the \texttt{python-pptx} package; neither
+produces any figure.
+
+\subsection{Instructions for Running the Code}
+From the project root in MATLAB: \texttt{run\_all} (about 8 minutes, most of it the animation).
+The steps can also be run one by one: \texttt{main\_step1\_baseline}, \texttt{main\_step2\_data},
+\texttt{main\_step3\_train\_elm}, \texttt{main\_step4\_scenarios}, \texttt{main\_step5\_animate}.
+Each step reads the previous step's MAT file. \texttt{make\_figures} rebuilds all PNG figures from
+the saved MAT files. The README lists every output file and the script that produces it.
+
+% ---------------------------------------------------------------- 5
+\section{Simulation Studies}
+\label{sec:sim}
+
+\subsection{Test Scenarios}
+\label{sec:scen}
+All scenarios start at rest with zero currents and integrators and last 3~s. Both controllers get
+the same reference, load, plant inertia, noise sequence (fixed seed), limits and step sizes. The
+controller always uses the nominal parameters; only the plant inertia changes, and it is changed
+from $t=0$ for the whole run.
+
+\begin{table}[H]
+\centering
+\caption{Test scenarios.}
+\label{tab:scen}
+\small
+\begin{tabular}{l p{4.6cm} l l p{3.6cm}}
+\toprule
+Scenario & Reference & Load $T_L$ [N\,m] & Inertia & Speed noise\\
+\midrule
+S1 & ramps 0$\to$1500$\to$3000$\to$1000~rpm & 0 & $J_n$ & none\\
+S2 & ramp to 2000~rpm, hold & 6 for 1--2~s & $J_n$ & none\\
+S3 & as S1 & 4 from 0.7~s & $3J_n$ & none\\
+S4 & as S1 & 4 from 0.7~s & $0.5J_n$ & none\\
+S5 & as S2 & 6 for 1--2~s & $J_n$ & $\sigma=1$~rad/s (9.5~rpm), white Gaussian\\
+S6 & $1800+900\sin(3\pi(t-0.5))$~rpm after a ramp (not in training) & 2 & $J_n$ & none\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+$J_n=0.004057$~kg\,m$^2$. In S5 the noise is added to the speed seen by the speed PI and by the
+ELM at every 1~ms sample; the current measurements stay ideal. All metrics use the true simulated
+speed.
+
+\subsection{Performance Metrics}
+Computed in \texttt{eval/compute\_metrics.m} over the whole run:
+RMSE [rpm] and IAE $=\int|e|\,dt$ [rpm\,s] of $\omega_{ref}-\omega_{true}$; overshoot [\%] of the
+step size after the end of each ramp; 2\,\% settling time after each ramp; the largest speed
+deviation after a load change (``dip'') and the time until $|e|<20$~rpm for good, in a window that
+ends at the next load change or ramp; control effort $\int i_{q,ref}^2\,dt$ [A$^2$s]; the time
+during which the speed PI command is clipped; the time with $|i_q|>i_{q,max}$ and with
+$|i_q|>i_{q,rated}$, checked at the 100~$\mu$s plant rate; and the time the voltage vector is
+limited. The current limit is on the q axis only, since $i_{d,ref}=0$.
+
+\subsection{Baseline Results}
+Figure~\ref{fig:base} shows the fixed PI in S1. The 1500~rpm ramp has 2.5\,\% overshoot, the
+largest $|\mathbf v|$ is 15.0~V against $V_{max}=27.7$~V and $i_q$ follows its reference closely.
+No limit is reached in any of the test scenarios with the fixed PI (Table~\ref{tab:cons}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{fig_baseline_nominal.png}
+\caption{Baseline fixed-gain PI, scenario S1: speed, currents and voltages.}
+\label{fig:base}
+\end{figure}
+
+\subsection{ELM-Based Adaptive PI Results}
+In the nominal case the law raises $K_p$ during the ramps, when $e(k)$ and $e(k+1)$ have the same
+sign, and leaves it unchanged in steady state where the error is zero; $K_p$ ends at about
+1.5 times its nominal value in S1 and S2. $K_i$ moves less and can decrease, because the integral
+state $z(k)$ and the error can have opposite signs after a ramp. Table~\ref{tab:hold} shows why
+updates were skipped. In S3 the larger inertia needs currents up to 200~A, which is outside the
+training range (about $\pm$95~A), so 13\,\% of the updates were held for that reason and 9\,\%
+because $G$ left its validity band; $K_p$ reached 2.85 times its nominal value.
+
+\begin{table}[H]
+\centering
+\caption{Adaptation status: fraction of samples per update code, and final gains (from \texttt{adaptation\_status.csv}).
+Codes: 0 updated, 1 command clipped, 2 voltage limited, 3 $G$ outside band, 4 outside training range, 6 gain at bound.}
+\label{tab:hold}
+\small
+\input{\metrics/table_hold.tex}
+\end{table}
+
+\subsection{Comparison}
+Tables~\ref{tab:perf}--\ref{tab:cons} and Figure~\ref{fig:summary} compare the two controllers.
+
+\begin{table}[H]
+\centering
+\caption{Tracking performance and control effort (from \texttt{closed\_loop\_metrics.csv}).}
+\label{tab:perf}
+\resizebox{\textwidth}{!}{\input{\metrics/table_performance.tex}}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Settling and load recovery times.}
+\label{tab:timing}
+\small
+\input{\metrics/table_timing.tex}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Constraint activity.}
+\label{tab:cons}
+\resizebox{\textwidth}{!}{\input{\metrics/table_constraints.tex}}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\textwidth]{fig_metrics_summary.png}
+\caption{IAE and control effort per scenario.}
+\label{fig:summary}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\textwidth]{fig_scen_nominal.png}
+\caption{S1 nominal tracking: speed, error with load, currents, and gains.}
+\label{fig:s1}
+\end{figure}
+
+\subsection{Robustness Tests}
+\textbf{Load step (S2).} Figure~\ref{fig:zoom} zooms on the 6~N\,m step. The higher $K_p$ of the
+adaptive controller reduces the speed dip; the current responses are almost the same shape.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{fig_load_zoom.png}
+\caption{S2: zoom on the load step at 1.0~s.}
+\label{fig:zoom}
+\end{figure}
+
+\textbf{Inertia change (S3, S4).} With $3J_n$ the fixed PI's crossover falls to about 50~rad/s and
+its overshoot rises (Figure~\ref{fig:s3}). The adaptive PI lowers the overshoot and the dips, but
+after the last ramp (2.2--2.4~s) its error decays more slowly, because $K_i$ had been reduced. Its
+IAE in S3 is only 5\,\% lower than with the fixed PI. With $0.5J_n$ (S4) both controllers stay well
+damped; the adaptive one has a smaller error.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\textwidth]{fig_scen_inertia_x3.png}
+\caption{S3, $3J_n$ and a 4~N\,m load from 0.7~s.}
+\label{fig:s3}
+\end{figure}
+
+\textbf{Measurement noise (S5).} Noise reaches the gain law through $e(k)e(k+1)$. The adaptive
+controller still has lower RMSE and IAE, but its control effort is about 2\,\% higher than the
+fixed PI's, the only scenario where the effort increases (Figure~\ref{fig:s5}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\textwidth]{fig_scen_noise.png}
+\caption{S5, speed noise $\sigma=1$~rad/s with a 6~N\,m load step.}
+\label{fig:s5}
+\end{figure}
+
+\textbf{Unseen reference (S6).} The sinusoidal reference was not used in training. Speeds and
+currents stay inside the training range and no update was held. The adaptive PI reduces the RMSE
+from 9.5 to 7.7~rpm.
+
+\textbf{Comparison with a higher fixed gain.} As a check that is not part of the main comparison,
+the fixed PI was also run with both gains doubled (\texttt{fixed\_pi\_2x\_gains.csv},
+Table~\ref{tab:2x}). This controller has a lower error than the adaptive PI in every scenario,
+and the highest control effort in the noise scenario. Most of the benefit of the adaptive PI in
+this study therefore comes from moving the gains above a conservative nominal tuning, which a
+retuned fixed PI also does. The adaptive law does this without knowing in advance which gain is
+acceptable, but this simulation does not show an advantage over a well-tuned fixed controller.
+
+\begin{table}[H]
+\centering
+\caption{Fixed PI with doubled gains (supplementary).}
+\label{tab:2x}
+\small
+\input{\metrics/table_2x.tex}
+\end{table}
+
+% ---------------------------------------------------------------- 6
+\section{Animation and Physical Interpretation}
+The animation (\texttt{viz/animate\_pmsm.m}, called by \texttt{main\_step5\_animate.m}) shows scenario
+S3 with the fixed PI on the left and the adaptive PI on the right. Each motor is drawn as a stator
+with 12 teeth and a rotor with 8 surface magnets (4 pole pairs; red north, blue south) and a
+yellow shaft marker. The rotor is rotated by the simulated mechanical angle
+$\mathrm{mod}(\theta_m,2\pi)$ from the RK4 state, so a difference between the two rotors is a real
+difference in position. A green arc on the shaft shows the load torque; its length grows with
+$T_L$. Under each rotor the true speed and the reference are printed. The panel on the right lists
+simulated time, reference, load, inertia factor, and for each controller the speed,
+$i_{q,ref}$, $K_p$ and $K_i$. The lower plot shows the speed traces with a cursor at the current
+time. Every quantity in a frame is taken from the same time index.
+
+A frame is drawn every 2.5~ms of simulated time and played at 25 frames/s, so playback is
+16 times slower than real time (printed in the video). At 3000~rpm the rotor turns 45$^\circ$
+per frame, below the 180$^\circ$ at which the eye would see it turning backwards. There is no
+other visual exaggeration; dimensions are not to scale.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{frame_t0750ms.png}\\[6pt]
+\includegraphics[width=\textwidth]{frame_t2400ms.png}
+\caption{Animation frames at $t=0.75$~s (just after the 4~N\,m load step) and $t=2.40$~s (end of the deceleration ramp).}
+\label{fig:frames}
+\end{figure}
+
+Files in \texttt{results/animation/}:
+\begin{itemize}
+\item \texttt{pmsm\_S3\_fixed\_vs\_adaptive.mp4}: whole run, 48~s of video;
+\item \texttt{pmsm\_S3\_fixed\_vs\_adaptive.gif}: 0.6--1.6~s, half resolution;
+\item PNG frames \texttt{frame\_t0300ms.png}, \texttt{frame\_t0750ms.png},
+      \texttt{frame\_t1350ms.png}, \texttt{frame\_t2400ms.png}.
+\end{itemize}
+
+% ---------------------------------------------------------------- 7
+\section{Results and Discussion}
+\textbf{What worked.} The cascaded FOC with decoupling and vector voltage limit tracks all
+references without reaching the voltage or current limits. The ELM learned the sampled speed
+dynamics from closed-loop data, its free-run error stayed below 1~rpm on unseen test runs without
+load, and its analytic sensitivity agreed with the plant within 2\,\%. With the frozen adaptation
+rate the adaptive PI had lower RMSE and IAE than the fixed PI in all six test scenarios
+(Table~\ref{tab:perf}), with almost the same control effort except in the noise case.
+
+\textbf{Discrepancies and unsuccessful cases.}
+(1) The linear ARX predictor was more accurate than the ELM on this plant; the plant is close to
+linear in the identified range. (2) An unmeasured load step makes free-run prediction useless; this
+does not affect $G$ in this model but would matter for any controller that uses the free-run
+prediction. (3) In S3 the gain law reduced $K_i$, and the slower integral action lengthened the
+recovery after the last ramp; the IAE gain in this scenario is small. (4) The law only increases
+$K_p$ when consecutive errors have the same sign, so over a long run the gains drift upwards until
+they meet the bound; there is no forgetting term. (5) A fixed PI with doubled gains was better
+than the adaptive PI in every scenario, so the main experiment shows the gain law working, not
+an advantage over retuning.
+
+\textbf{Model limitations.} Ideal current and position sensors, no PWM, no dead time, no
+computation delay, constant electrical parameters, estimated $R_s$, $L$, $B$, and no field
+weakening. The ELM inputs do not contain $J$ or $T_L$, so the ELM sensitivity does not change when
+the inertia changes; in S3 the true sensitivity is three times smaller than the ELM value. The
+adaptation reacts to the tracking error, not to an identified inertia. An OS-ELM that updates
+$\boldsymbol\beta$ online could track this change, at the cost of interaction between learning and
+control.
+
+\textbf{Computation.} One 3~s scenario (30\,000 RK4 steps, 3000 ELM evaluations) takes about
+0.4~s in MATLAB on the development PC. One ELM evaluation with 200 neurons needs about
+$200\times(4+1)$ multiply-adds plus 200 $\tanh$ evaluations per 1~ms sample, which is feasible
+on a drive microcontroller.
+
+\textbf{Robustness and stability.} The tests cover a load step, $0.5J_n$ and $3J_n$, measurement
+noise and an unseen reference. These are simulation results on one model; they do not prove
+stability. The gain bounds, the step limit and the hold rule keep the gains in a range where the
+fixed PI design is known to be stable for the nominal plant, but no formal stability guarantee is
+claimed for the adaptive loop.
+
+% ---------------------------------------------------------------- 8
+\section{Conclusions}
+A cascaded FOC speed controller for the 255-CZI48-100 PMSM was built in MATLAB from the dq model,
+and an ELM-based gain adaptation was added to its speed PI. The ELM was trained offline on
+separate closed-loop trajectories, checked with one-step and free-run prediction, and its
+Jacobian was checked against numerical differences and against the plant. With the same plant,
+limits, references and noise, the adaptive PI reduced the tracking error in all six test
+scenarios, for example RMSE 8.30$\to$6.79~rpm in S1 and 25.2$\to$20.8~rpm with three times the
+inertia, while the control effort changed by less than 3\,\%.
+
+The main limitations are that a fixed PI with higher gains gives an even lower error, that the
+gain law has no mechanism to reduce gains after they have grown, and that the ELM does not see
+inertia changes. Possible improvements: a leakage term in the gain law, a loss over a short horizon
+instead of one sample, an OS-ELM run as a separate experiment, measured $i_q$ in the regressor,
+and a comparison with a fixed PI retuned for each inertia.
+
+% ---------------------------------------------------------------- 9
+\section{Individual Contributions}
+\TBD{To be filled in by the team. Each row must name the real responsible student(s); the
+assignment does not accept ``everyone contributed equally''. Nothing below has been verified.}
+
+\begin{table}[H]
+\centering
+\caption{Individual contributions.}
+\begin{tabular}{p{6cm} p{8cm}}
+\toprule
+Task & Responsible student(s)\\
+\midrule
+Theoretical derivations (model, Appendix A) & \TBD{name}\\
+Motor model and RK4 (\texttt{model/}) & \TBD{name}\\
+Current and speed controllers (\texttt{control/}) & \TBD{name}\\
+Data generation (\texttt{sim/gen\_excitation}, step 2) & \TBD{name}\\
+ELM and OS-ELM modules (\texttt{elm/}) & \TBD{name}\\
+Adaptive gain law & \TBD{name}\\
+Validation and metrics (\texttt{eval/}) & \TBD{name}\\
+Animation (\texttt{viz/animate\_pmsm}) & \TBD{name}\\
+Report sections & \TBD{names per section}\\
+Slides & \TBD{name}\\
+Joint tasks & \TBD{names}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ---------------------------------------------------------------- 10
+\section{AI Use Declaration}
+\TBD{Each group member must confirm that this section describes their own use. The assignment
+(Section 6) prohibits AI-generated project code; disclosure does not make that use acceptable.
+The team has to resolve the entry below with the instructor before submission.}
+
+\textbf{Kaan Emre Esen.} I have used the Anthropic Claude AI only as I contributed to the project.
+I used the AI to confirm the preferred numerical method to iterate the results of the simulation.
+I have used the AI to create the appendix table and to get the equations that were already written
+by hand in code to the Appendix~A part with Word's equation format. I used the AI for the
+formatting of the document file; I also asked the AI to make a report-file template. The prompt
+screenshots are in the Word version of the draft (\texttt{docs/KON\_447E\_Term\_Project\_Report\_Template\_2.docx}).
+
+\textbf{Mithat Can \c{C}amur.} 
+
+\textbf{\"Omer Eren Y\"uksel.} \TBD{Declaration.}
+
+% ---------------------------------------------------------------- refs
+\bibliographystyle{ieeetr}
+\addcontentsline{toc}{section}{References}
+\bibliography{references}
+
+% ---------------------------------------------------------------- appendices
+\appendix
+\section{Supplementary Derivations}
+\subsection*{(1) Derivation of the model parameters}
+The relations below were used to obtain the model parameters in \texttt{params\_pmsm.m} from the
+values in the motor data table~\cite{innotech255czi}.
+
+Number of pole pairs, from the rated frequency and the rated speed:
+\[ p=\frac{60\,f_{rated}}{n_{rated}}=\frac{60\cdot220}{3300}=4 \]
+Permanent magnet flux linkage, from the torque constant given per rms current:
+\[ K_{t,rms}=\tfrac32\,p\,\psi_f\sqrt2 \;\Rightarrow\; \psi_f=\frac{K_{t,rms}}{1.5\,p\sqrt2}=\frac{0.098}{1.5\cdot4\cdot\sqrt2}=0.01155~\text{Wb} \]
+Torque constant used in the dq model (peak current):
+\[ K_t=\tfrac32\,p\,\psi_f=1.5\cdot4\cdot0.01155=0.0693~\text{N\,m/A} \]
+Maximum phase voltage amplitude of the inverter:
+\[ V_{max}=\frac{V_{dc}}{\sqrt3}=\frac{48}{\sqrt3}=27.71~\text{V} \]
+Rated and maximum q-axis current (peak values):
+\[ i_{q,rated}=\sqrt2\,I_{rated,rms}=\sqrt2\cdot100=141.4~\text{A} \]
+\[ I_{max,rms}=\frac{T_{peak}}{K_{t,rms}}=\frac{29.4}{0.098}=300~\text{Arms}\;\Rightarrow\; i_{q,max}=\sqrt2\cdot300=424.3~\text{A} \]
+Rated mechanical speed:
+\[ \omega_{rated}=\frac{2\pi\,n_{rated}}{60}=\frac{2\pi\cdot3300}{60}=345.6~\text{rad/s} \]
+Sampling time of the speed loop:
+\[ T_{s,speed}=N_{speed}\,T_s=10\cdot10^{-4}=10^{-3}~\text{s} \]
+Back-EMF check of the data-table voltage constant (not used in the model): with
+$K_e=0.138$~Vrms/(rad/s) read as line-to-line per mechanical rad/s, the phase peak back-EMF at
+3300~rpm is $0.138\cdot345.6\cdot\sqrt{2/3}=38.9$~V~$>V_{max}$. With
+$\psi_f=0.01155$~Wb it is $p\,\omega_{rated}\,\psi_f=16.0$~V.
+
+\section{Parameter Tables}
+\subsection*{(1) Motor parameters}
+\begin{table}[H]
+\centering
+\caption{Motor parameters used in the model.}
+\label{tab:params}
+\begin{tabular}{lp{5cm}lll}
+\toprule
+Symbol & Description & Value & Unit & Source\\
+\midrule
+$p$ & Number of pole pairs & 4 & -- & Derived from data table\\
+$\psi_f$ & Permanent magnet flux linkage & 0.01155 & Wb & Derived from data table\\
+$J$ & Rotor inertia & 0.004057 & kg\,m$^2$ & Data table\\
+$R_s$ & Stator phase resistance & $5\times10^{-3}$ & $\Omega$ & Estimated\\
+$L_d$ & d-axis inductance & $60\times10^{-6}$ & H & Estimated\\
+$L_q$ & q-axis inductance & $60\times10^{-6}$ & H & Estimated\\
+$B$ & Viscous friction coefficient & $2.5\times10^{-4}$ & N\,m\,s/rad & Estimated\\
+$K_t$ & Torque constant (dq model) & 0.0693 & N\,m/A & Derived\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection*{(2) Drive limits}
+\begin{table}[H]
+\centering
+\caption{Drive limits.}
+\begin{tabular}{lp{5cm}lll}
+\toprule
+Symbol & Description & Value & Unit & Source\\
+\midrule
+$V_{dc}$ & DC bus voltage & 48 & V & Data table\\
+$V_{max}$ & Maximum phase voltage amplitude & 27.71 & V & Derived\\
+$i_{q,rated}$ & Rated q-axis current (peak) & 141.4 & A & Derived from data table\\
+$i_{q,max}$ & Maximum q-axis current (peak) & 424.3 & A & Derived from data table\\
+$\omega_{rated}$ & Rated mechanical speed & 345.6 & rad/s & Derived from data table\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection*{(3) Simulation timing parameters}
+\begin{table}[H]
+\centering
+\caption{Simulation timing.}
+\begin{tabular}{lp{6cm}lll}
+\toprule
+Symbol & Description & Value & Unit & Source\\
+\midrule
+$T_s$ & Plant and current loop step & $1\times10^{-4}$ & s & Selected\\
+$N_{speed}$ & Speed loop interval in plant steps & 10 & -- & Selected\\
+$T_{s,speed}$ & Speed loop sampling time & $1\times10^{-3}$ & s & Derived\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Supporting Material}
+(1) Motor data: \url{https://pmgenerators.com/brushless-dc-motors/48-volt-motors/3kw-3400rpm-48-v-pmsm/}.
+The values below were read from the data table image in the team's Word draft; the web page
+itself was not re-checked for this report.
+
+\begin{table}[H]
+\centering
+\caption{255-CZI48-100 data table (electrical and mechanical entries).}
+\label{tab:datasheet}
+\small
+\begin{tabular}{ll@{\hspace{1.5cm}}ll}
+\toprule
+Rated power & 3.4 kW & Rated frequency & 220 Hz\\
+Peak power & 7 kW & Torque constant & 0.098 N\,m/Arms\\
+Rated speed & 3300 rpm & Voltage constant & 0.138 Vrms/(rad/s)\\
+Rated voltage & 48 VDC & Rotor inertia & 0.004057 kg\,m$^2$\\
+Rated current & 100 Arms & Phases, winding & 3, star\\
+Peak current & 500 Arms & Efficiency & designed for 93\,\%\\
+Rated torque & 9.8 N\,m & Weight & 17 kg\\
+Peak torque & 29.4 N\,m & Motor type & PM synchronous\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+(2) Project files: source code, data and results as listed in \texttt{README.md}.
+
+\end{document}

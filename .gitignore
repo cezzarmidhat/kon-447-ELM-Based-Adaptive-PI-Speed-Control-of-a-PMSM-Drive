@@ -23,3 +23,15 @@ results/*
 Thumbs.db
 desktop.ini
 .vscode/
+
+# LaTeX build files
+docs/*.aux
+docs/*.bbl
+docs/*.blg
+docs/*.fdb_latexmk
+docs/*.fls
+docs/*.lof
+docs/*.log
+docs/*.lot
+docs/*.out
+docs/*.toc
